@@ -26,26 +26,28 @@ def simulate(
     start_price = prices(
         theta, market.area, market.location, 1.0, 0.0, market.index[0], market.pricing
     )
-    hist = []
-    flow = []
+    hist = np.empty(market.T)
+    flow = np.empty((market.T, 3), dtype=int)
+    sold = 0
     for t in range(market.T):
-        price = prices(
+        price = start_price if t == 0 else prices(
             theta,
             market.area,
             market.location,
-            np.mean(sold_at < 0),
+            (market.N - sold) / market.N,
             t,
             market.index[t],
             market.pricing,
         )
-        flow.append(
-            step(market, b, t, price, refs, active, sold_at, sale_price, seed, linear)
+        flow[t] = step(
+            market, b, t, price, refs, active, sold_at, sale_price, seed, linear
         )
-        hist.append(np.mean(sold_at >= 0))
+        sold += flow[t, 0]
+        hist[t] = sold / market.N
     out = summarize(market, sold_at, sale_price, start_price, hist)
     out.update(
         arrivals=np.bincount(b.arrival, minlength=market.T),
-        flows=np.asarray(flow),
+        flows=flow,
         active_buyers=int(active.sum()),
     )
     return out
