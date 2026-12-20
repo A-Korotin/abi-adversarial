@@ -3,40 +3,97 @@
 13 free coordinates including two budget parameters and reference learning.
 Provide known budget parameters externally or fix learning if not identifiable.
 """
+
 from dataclasses import replace
+from typing import NamedTuple
 
 import numpy as np
+from numpy.typing import ArrayLike
 
-from abi.sales import Market
+from .config import Market
 
-NAMES = ("log_arrivals", "log_budget_median", "log_budget_std", "log_patience_minus_one",
-         "wait_utility", "log_urgency", "weight_logratio_price", "weight_logratio_area",
-         "log_weight_concentration", "log_lambda_median", "log_lambda_std",
-         "log_reference_std", "logit_reference_learning")
+TRANSFORM_FLOOR = 1e-8
+EXP_LIMIT = 30
+
+
+class CalibrationVector(NamedTuple):
+    """SBI coordinates in serialized order. Location is the weight reference."""
+
+    log_arrivals: float
+    log_budget_median: float
+    log_budget_std: float
+    log_patience_minus_one: float
+    wait_utility: float
+    log_urgency: float
+    weight_logratio_price: float
+    weight_logratio_area: float
+    log_weight_concentration: float
+    log_lambda_median: float
+    log_lambda_std: float
+    log_reference_std: float
+    logit_reference_learning: float
+
+
+NAMES = CalibrationVector._fields
+
+
+def _log(x: float) -> float:
+    return np.log(max(float(x), TRANSFORM_FLOOR))
+
+
+def _exp(y: float) -> float:
+    return float(np.exp(np.clip(y, -EXP_LIMIT, EXP_LIMIT)))
 
 
 def encode(market: Market) -> np.ndarray:
+    """Map market to finite coordinates, approximating boundary values."""
     p, q = market.population, market.prospect
-    log = lambda x: np.log(max(float(x), 1e-8))
-    eta = np.clip(p.reference_learning, 1e-8, 1 - 1e-8)
-    return np.array([log(p.arrivals), log(p.budget_median), log(p.budget_log_std),
-                     log(p.patience_mean - 1), p.wait_utility, log(p.urgency),
-                     log(p.weight_mean[0] / p.weight_mean[2]), log(p.weight_mean[1] / p.weight_mean[2]),
-                     log(p.weight_concentration), log(q.lambda_median), log(q.lambda_log_std),
-                     log(p.reference_log_std), np.log(eta / (1 - eta))])
+    price, area, location = p.weight_mean
+    eta = np.clip(p.reference_learning, TRANSFORM_FLOOR, 1 - TRANSFORM_FLOOR)
+    return np.asarray(
+        CalibrationVector(
+            log_arrivals=_log(p.arrivals),
+            log_budget_median=_log(p.budget_median),
+            log_budget_std=_log(p.budget_log_std),
+            log_patience_minus_one=_log(p.patience_mean - 1),
+            wait_utility=p.wait_utility,
+            log_urgency=_log(p.urgency),
+            weight_logratio_price=_log(price / location),
+            weight_logratio_area=_log(area / location),
+            log_weight_concentration=_log(p.weight_concentration),
+            log_lambda_median=_log(q.lambda_median),
+            log_lambda_std=_log(q.lambda_log_std),
+            log_reference_std=_log(p.reference_log_std),
+            logit_reference_learning=np.log(eta / (1 - eta)),
+        )
+    )
 
 
-def decode(market: Market, vector) :
-    x = np.asarray(vector, float)
-    if x.shape != (len(NAMES),) or not np.all(np.isfinite(x)):
-        raise ValueError("Invalid parameter vector")
-    exp = lambda y: float(np.exp(np.clip(y, -30, 30)))
-    w = np.r_[x[6:8], 0.]
+def decode(market: Market, vector: ArrayLike) -> Market:
+    """Replace calibrated fields only, preserving portfolio and scenario settings."""
+    values = np.asarray(vector, float)
+    if values.shape != (len(NAMES),) or not np.isfinite(values).all():
+        raise ValueError(f"Expected {len(NAMES)} finite calibration coordinates")
+    x = CalibrationVector(*values)
+    w = np.array([x.weight_logratio_price, x.weight_logratio_area, 0.0])
     w = np.exp(w - w.max())
     w /= w.sum()
-    p = replace(market.population, arrivals=exp(x[0]), budget_median=exp(x[1]),
-                budget_log_std=exp(x[2]), patience_mean=1 + exp(x[3]), wait_utility=float(x[4]),
-                urgency=exp(x[5]), weight_mean=tuple(w), weight_concentration=exp(x[8]),
-                reference_log_std=exp(x[11]), reference_learning=1 / (1 + exp(-x[12])))
-    q = replace(market.prospect, lambda_median=exp(x[9]), lambda_log_std=exp(x[10]))
+    p = replace(
+        market.population,
+        arrivals=_exp(x.log_arrivals),
+        budget_median=_exp(x.log_budget_median),
+        budget_log_std=_exp(x.log_budget_std),
+        patience_mean=1 + _exp(x.log_patience_minus_one),
+        wait_utility=float(x.wait_utility),
+        urgency=_exp(x.log_urgency),
+        weight_mean=tuple(w),
+        weight_concentration=_exp(x.log_weight_concentration),
+        reference_log_std=_exp(x.log_reference_std),
+        reference_learning=1 / (1 + _exp(-x.logit_reference_learning)),
+    )
+    q = replace(
+        market.prospect,
+        lambda_median=_exp(x.log_lambda_median),
+        lambda_log_std=_exp(x.log_lambda_std),
+    )
     return replace(market, population=p, prospect=q)

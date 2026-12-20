@@ -1,50 +1,76 @@
 """Derivative-free price-policy search on the actual stochastic simulator."""
-import numpy as np
-from scipy.stats import rankdata
 
+from collections.abc import Callable, Iterable
+
+import numpy as np
+
+from .config import Market
+from .objectives import DEFAULT_OBJECTIVE, SalesObjective, portfolio_value
 from .policy import initial_theta
+from .search import SEED_STOP, SearchConfig, minimize_es, replicate_stream
 from .simulate import simulate
 
+DEFAULT_SEARCH = SearchConfig()
 
-def evaluate(market, theta, seeds, target=.9, linear=False):
+
+def evaluate(
+    market: Market,
+    theta: np.ndarray,
+    seeds: Iterable[int],
+    target: float = DEFAULT_OBJECTIVE.target,
+    linear: bool = False,
+) -> dict[str, float]:
+    """Aggregate independent runs, measuring feasibility in each run."""
     results = [simulate(market, theta, int(s), linear) for s in seeds]
     if not results:
         raise ValueError("at least one seed required")
     sold = np.array([r["sold_share"] for r in results])
     rev = np.array([r["revenue"] for r in results])
-    return dict(sold_share=float(sold.mean()), revenue=float(rev.mean()),
-                feasible_frac=float(np.mean(sold >= target)),
-                mean_shortfall=float(np.maximum(0, target - sold).mean()),
-                mean_exposure=float(np.mean([r["mean_exposure"] for r in results])))
+    return {
+        "sold_share": float(sold.mean()),
+        "revenue": float(rev.mean()),
+        "feasible_frac": float(np.mean(sold >= target)),
+        "mean_shortfall": float(np.maximum(0, target - sold).mean()),
+        "mean_exposure": float(np.mean([r["mean_exposure"] for r in results])),
+    }
 
 
-def optimize(market, iterations=25, population=12, seed=0, target=.9, penalty=10.,
-             train_replicates=3, test_replicates=16, sigma=.3, lr=.08):
-    """Mirrored ES + rank transformation + Adam; held-out stochastic validation."""
-    if population < 2 or population % 2 or min(iterations, train_replicates, test_replicates) < 1:
-        raise ValueError("positive iterations/replicates and even population >=2 required")
-    rng = np.random.default_rng(seed)
-    train_rng = np.random.default_rng([seed, 1])
-    test_rng = np.random.default_rng([seed, 2])
-    th = initial_theta()
-    m = np.zeros_like(th);
-    v = m.copy()
-    scale = market.index[0] * market.area.sum()
-    history = []
-    for t in range(1, iterations + 1):
-        eps = rng.standard_normal((population // 2, len(th)))
-        eps = np.concatenate([eps, -eps])
-        seeds = train_rng.integers(0, 2 ** 31 - 1, train_replicates)
-        vals = [evaluate(market, th + sigma * e, seeds, target) for e in eps]
-        losses = np.array([-r["revenue"] / scale + penalty * r["mean_shortfall"] for r in vals])
-        # Average rank for ties; no spurious direction for identical scores.
+def optimize(
+    market: Market,
+    iterations: int = DEFAULT_SEARCH.iterations,
+    population: int = DEFAULT_SEARCH.population,
+    seed: int = 0,
+    target: float = DEFAULT_OBJECTIVE.target,
+    penalty: float = DEFAULT_OBJECTIVE.penalty,
+    train_replicates: int = DEFAULT_SEARCH.train_replicates,
+    test_replicates: int = 16,
+    sigma: float = DEFAULT_SEARCH.sigma,
+    lr: float = DEFAULT_SEARCH.lr,
+    *,
+    objective: Callable[[dict[str, float], float], float] | None = None,
+) -> dict:
+    """Fit on common seeds and compare with initial policy on fresh paired seeds.
 
-        ranks = (rankdata(losses) - 1) / (population - 1) - .5
-        g = (ranks[:, None] * eps).mean(0) / sigma
-        m = .9 * m + .1 * g;
-        v = .999 * v + .001 * g * g
-        th -= lr * (m / (1 - .9 ** t)) / (np.sqrt(v / (1 - .999 ** t)) + 1e-8)
-        history.append(float(losses.mean()))
-    seeds = test_rng.integers(0, 2 ** 31 - 1, test_replicates)
-    return dict(theta=th, history=history, test=evaluate(market, th, seeds, target),
-                baseline=evaluate(market, initial_theta(), seeds, target))
+    Optional objective receives aggregate metrics and initial portfolio value.
+    """
+    config = SearchConfig(iterations, population, train_replicates, sigma, lr)
+    if not isinstance(test_replicates, (int, np.integer)) or test_replicates < 1:
+        raise ValueError("test_replicates must be a positive integer")
+    default = SalesObjective(target, penalty)
+    score = default.stochastic if objective is None else objective
+    scale = portfolio_value(market)
+
+    def loss(candidate: np.ndarray, seeds: np.ndarray) -> float:
+        return score(evaluate(market, candidate, seeds, target), scale)
+
+    initial = initial_theta()
+    theta, history = minimize_es(loss, initial, config, seed)
+    seeds = replicate_stream(seed, validation=True).integers(
+        0, SEED_STOP, test_replicates
+    )
+    return {
+        "theta": theta,
+        "history": history,
+        "test": evaluate(market, theta, seeds, target),
+        "baseline": evaluate(market, initial, seeds, target),
+    }
