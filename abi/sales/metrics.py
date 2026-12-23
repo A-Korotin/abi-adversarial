@@ -31,4 +31,8 @@ def summarize(
         "sold_history": np.asarray(sold_history),
         "sold_at": sold_at,
         "sale_price": sale_price,
+        # Initial listing metadata for segment-level calibration observations.
+        "property_area": market.area.copy(),
+        "property_location": market.location.copy(),
+        "start_price_m2": np.asarray(start_price).copy(),
     }

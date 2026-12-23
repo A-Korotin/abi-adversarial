@@ -42,6 +42,23 @@ def _choice_weight(utility, xp):
     return xp.exp(xp.clip(utility, -LOG_WEIGHT_LIMIT, LOG_WEIGHT_LIMIT))
 
 
+def _purchase_shares(own_weight, competitor_weight, offer_mass, wait_weight, xp):
+    """Expected-flow counterpart of kernel._choose_purchase.
+
+    Normalizing the buy tier by available offer mass prevents duplicated
+    identical listings from mechanically increasing readiness to buy. With
+    fractional availability below one unit, keep a unit-sized waiting tier so
+    a vanishingly affordable listing cannot receive nonvanishing demand.
+    """
+    denominator = xp.maximum(
+        own_weight.sum(1)
+        + competitor_weight.sum(1)
+        + xp.maximum(offer_mass, 1.0) * wait_weight,
+        MIN_CHOICE_WEIGHT,
+    )
+    return own_weight / denominator[:, None], competitor_weight.sum(1) / denominator
+
+
 def _static(market, seed, representatives, xp):
     b = generate(market, seed, representatives)
     return {
@@ -129,17 +146,17 @@ def _run(market: Market, theta, st, xp, linear=False, scan=None, budget_softness
             competitor_available * st["sizes"] * _choice_weight(competitor_utility, xp)
         )
         wait_weight = _choice_weight(wait, xp)
-        denom = xp.maximum(
-            own_weight.sum(1) + competitor_weight.sum(1) + wait_weight,
-            MIN_CHOICE_WEIGHT,
+        offer_mass = available.sum(1) + (competitor_available * st["sizes"]).sum(1)
+        own_share, competitor_share = _purchase_shares(
+            own_weight, competitor_weight, offer_mass, wait_weight, xp
         )
-        demand = active[:, None] * own_weight / denom[:, None]
+        demand = active[:, None] * own_share
         total_demand = demand.sum(0)
         # Poisson acceptance approximation: bounded by vacancy and demand.
         sold = stock * (-xp.expm1(-total_demand / xp.maximum(stock, MIN_STOCK)))
         share = sold / xp.maximum(total_demand, MIN_FLOW)
         accepted = (demand * share[None, :]).sum(1)
-        comp_sales = active * competitor_weight.sum(1) / denom
+        comp_sales = active * competitor_share
         waiting = xp.maximum(0.0, active - accepted - comp_sales)
         active = waiting * (1 - 1 / st["patience"])
         observed_weight = available.sum(1) + competitor_available.sum(1)

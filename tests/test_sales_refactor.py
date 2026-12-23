@@ -1,4 +1,4 @@
-"""Reference values from the original policy and unchanged working-tree kernels."""
+"""Seeded regression values for the two-stage purchase kernel and search."""
 
 from dataclasses import replace
 
@@ -16,27 +16,27 @@ from abi.sales.search import SearchConfig, centered_ranks, minimize_es, mirrored
 def test_seeded_sales():
     market = synthetic_market(8, 6, 13)
     result = simulate(market, seed=12)
-    np.testing.assert_array_equal(result["sold_at"], [2, -1, 0, 0, 2, 3, 0, 1])
+    np.testing.assert_array_equal(result["sold_at"], [2, 1, 4, 0, 0, 0, 3, 2])
     np.testing.assert_array_equal(
         result["flows"],
-        [[3, 2, 0], [1, 1, 1], [2, 3, 0], [1, 6, 0], [0, 9, 0], [0, 2, 1]],
+        [[3, 1, 0], [1, 2, 1], [2, 1, 0], [1, 3, 1], [1, 7, 3], [0, 2, 1]],
     )
-    assert result["active_buyers"] == 1
-    assert result["revenue"] == pytest.approx(508890.1814157667, rel=1e-12)
+    assert result["active_buyers"] == 3
+    assert result["revenue"] == pytest.approx(602333.6946592606, rel=1e-12)
     expected = simulate_meanfield(market, seed=12, representatives=3)
     np.testing.assert_allclose(
         expected["sold_history"],
         [
-            0.3124589391369095,
-            0.5622805067554542,
-            0.7087587555884238,
-            0.808748299069528,
-            0.8419057937618483,
-            0.9240563267315426,
+            0.1870820715169379,
+            0.4119249534373052,
+            0.5757089106765911,
+            0.7019796609176316,
+            0.7735695394232321,
+            0.8592089955645092,
         ],
         rtol=1e-12,
     )
-    assert expected["revenue"] == pytest.approx(548983.6879972292, rel=1e-12)
+    assert expected["revenue"] == pytest.approx(505380.04527105775, rel=1e-12)
 
 
 def test_seeded_search():
@@ -46,19 +46,19 @@ def test_seeded_search():
     np.testing.assert_allclose(
         result["theta"],
         [
-            -0.15632080399900683,
-            -0.15984429112057985,
-            -0.1454688274321771,
-            -5.132649078257999,
-            -5.158618917433226,
+            -0.1497138103809214,
+            -0.15614792013287332,
+            -0.15976248693361217,
+            -5.124786175885125,
+            -5.158196235304462,
         ],
         rtol=1e-12,
     )
     np.testing.assert_allclose(
-        result["history"], [-0.4314726040309609, 2.1553668667691843], rtol=1e-12
+        result["history"], [-0.7911877555419347, 2.932109410174777], rtol=1e-12
     )
-    assert result["test"]["revenue"] == pytest.approx(572899.4675521146, rel=1e-12)
-    assert result["baseline"]["revenue"] == pytest.approx(602263.0334361524, rel=1e-12)
+    assert result["test"]["revenue"] == pytest.approx(573837.0514802875, rel=1e-12)
+    assert result["baseline"]["revenue"] == pytest.approx(552821.2044421068, rel=1e-12)
 
 
 def test_policy_and_calibration():
