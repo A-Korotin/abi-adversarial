@@ -2,13 +2,15 @@
 
 from .baselines import linear_baseline
 from .config import BuyerPopulation, Market, ProspectParams, synthetic_market
-from .policy import PolicyParameters, PricingConfig
+from .policy import ParametricPolicy, PolicyParameters, PricePolicy, PricingConfig
 from .simulate import simulate
 
 __all__ = [
     "BuyerPopulation",
     "Market",
+    "ParametricPolicy",
     "PolicyParameters",
+    "PricePolicy",
     "PricingConfig",
     "ProspectParams",
     "linear_baseline",
