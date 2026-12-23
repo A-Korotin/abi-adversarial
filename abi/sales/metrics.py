@@ -11,11 +11,14 @@ def summarize(
     sale_price: np.ndarray,
     start_price: np.ndarray,
     sold_history: np.ndarray | list[float],
+    *, listing_week: np.ndarray | None = None,
 ) -> dict:
-    """Censor unsold units at T weeks. Revenue is total currency."""
+    """Censor at T; exposure starts at listing_week (default zero). Revenue is total currency."""
     sold = sold_at >= 0
     # zero-based week t means transaction at the end of week t+1
     exposure = np.where(sold, sold_at + 1, market.T)
+    if listing_week is not None:
+        exposure = exposure - listing_week
     area_sold = market.area[sold].sum()
     revenue = float(np.dot(sale_price[sold], market.area[sold]))
     return {

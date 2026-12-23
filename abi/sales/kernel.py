@@ -62,7 +62,7 @@ def _choose_purchase(utilities, offer_mass, wait_utility, uniform):
 @njit(cache=True)
 def _process_buyers(
     t, order, choice_u, exit_u, portfolio, comp, log_sizes,
-    traits, state, params, linear,
+    traits, state, params, linear, available,
 ):
     arrival, budget, weights, loss_aversion, patience, ranking = traits
     refs, active, sold_at, sale_price = state
@@ -79,7 +79,7 @@ def _process_buyers(
         lam = 1.0 if linear else loss_aversion[buyer]
         n = 0
         for unit in ranking[buyer]:
-            if sold_at[unit] >= 0:
+            if sold_at[unit] >= 0 or not available[unit]:
                 continue
             offer = portfolio[unit]
             if (
@@ -137,8 +137,13 @@ def step(
     sale_price: np.ndarray,
     seed: int,
     linear: bool = False,
+    available: np.ndarray | None = None,
 ) -> tuple[int, int, int]:
     """Mutate buyer and sale arrays in place, returning three weekly flow counts."""
+    if available is None:
+        available = np.ones(market.N, dtype=bool)
+    elif available.shape != (market.N,) or available.dtype != np.bool_:
+        raise ValueError("available must be a Boolean mask of length N")
     active |= buyers.arrival == t
     idx = np.flatnonzero(active)
     if not len(idx):
@@ -179,4 +184,5 @@ def step(
             alpha,
         ),
         linear,
+        available,
     )

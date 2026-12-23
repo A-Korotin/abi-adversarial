@@ -1,7 +1,7 @@
 """Five-parameter hedonic dynamic pricing policy (price / market index)."""
 
 from dataclasses import dataclass
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Protocol, TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -95,3 +95,28 @@ def prices(
 def initial_theta() -> NDArray[np.float64]:
     """Neutral initial level with weak discount and inventory effects."""
     return PolicyParameters().to_vector()
+
+
+# The stochastic simulator accepts a concrete policy; the existing differentiable
+# mean-field path continues to use the array-namespace function above.
+if TYPE_CHECKING:
+    from .config import Market
+
+
+class PricePolicy(Protocol):
+    def unit_prices(
+        self, market: "Market", week: int, unsold_share: float, age: ArrayLike
+    ) -> NDArray[np.float64]:
+        """Return one price per square metre for each portfolio unit."""
+        ...
+
+
+@dataclass(frozen=True)
+class ParametricPolicy:
+    parameters: PolicyParameters = PolicyParameters()
+
+    def unit_prices(self, market, week, unsold_share, age):
+        return prices(
+            self.parameters, market.area, market.location, unsold_share,
+            age, market.index[week], market.pricing,
+        )
