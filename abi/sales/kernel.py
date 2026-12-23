@@ -33,7 +33,30 @@ def _choose(utilities, uniform):
     for i in range(len(utilities) - 1):
         if utilities[i] > threshold:
             return i
-    return len(utilities) - 1  # wait
+    return len(utilities) - 1
+
+
+@njit(cache=True)
+def _choose_purchase(utilities, offer_mass, wait_utility, uniform):
+    """Choose wait or buy, then a concrete listing conditional on buying.
+
+    The buy tier uses the log of the *mean* choice weight per available unit
+    (not the sum). Thus cloning identical offers strengthens neither the buy
+    tier nor the alternative to waiting. Competitor cluster sizes remain
+    weights for the conditional listing choice. Return len(utilities) to wait.
+    A minimum mass of one also handles fractional competitor weights.
+    """
+    n = len(utilities)
+    if n == 0:
+        return n
+    peak = max(utilities.max(), wait_utility)
+    buy_weight = np.exp(utilities - peak).sum() / max(1.0, offer_mass)
+    probability = buy_weight / (buy_weight + np.exp(wait_utility - peak))
+    if uniform >= probability:
+        return n
+    # Conditional on U < probability, U / probability is uniform on [0, 1).
+    # One random draw preserves the common-random-number stream per buyer.
+    return _choose(utilities, uniform / probability)
 
 
 @njit(cache=True)
@@ -48,7 +71,7 @@ def _process_buyers(
     # Only the populated prefixes are read. Reuse these buffers across buyers.
     offers = np.empty(limit, dtype=np.intp)
     observed = np.empty(limit + len(comp))
-    utilities = np.empty(len(observed) + 1)
+    utilities = np.empty(len(observed))
     purchases = exits = competitor_sales = 0
     # Order matters: each sale immediately changes the next buyer's options.
     for buyer in order:
@@ -70,6 +93,7 @@ def _process_buyers(
                 if n == limit:
                     break
         own = n
+        offer_mass = float(own)
         for j in range(len(comp)):
             offer = comp[j]
             if (
@@ -80,10 +104,11 @@ def _process_buyers(
                 utilities[n] = (
                     _utility(offer, ref, weights[buyer], lam, alpha) + log_sizes[j]
                 )
+                offer_mass += np.exp(log_sizes[j])
                 n += 1
 
-        utilities[n] = wait_utility - urgency * (t - arrival[buyer]) / patience[buyer]
-        choice = _choose(utilities[: n + 1], choice_u[buyer])
+        waiting_value = wait_utility - urgency * (t - arrival[buyer]) / patience[buyer]
+        choice = _choose_purchase(utilities[:n], offer_mass, waiting_value, choice_u[buyer])
         if choice < own:
             unit = offers[choice]
             sold_at[unit] = t
